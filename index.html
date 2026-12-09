@@ -161,6 +161,7 @@
 
     <div class="foot" style="margin-top:16px">
       <span id="updated"></span> · <a href="#" id="resetLink">Bağlantı ayarları</a>
+      <div id="sendInfo" style="margin-top:6px"></div>
     </div>
   </div>
 </main>
@@ -177,7 +178,10 @@
 
   let cfg = JSON.parse(localStorage.getItem(STORE) || "null");
   let client = null, state = null, online = null, lastMsg = 0;
-  let pendingTarget = null, sendTimer = null;
+  // Gönderilmiş ama termostatın henüz onaylamadığı ayarlar.
+  // Termostattan bu değerleri içeren durum gelene kadar ekranda bunlar gösterilir.
+  const pending = { target: null, mode: null };
+  let sendTimer = null, retryTimer = null, firstSendAt = 0;
 
   // ---------- Kurulum ----------
   function showSetup() {
@@ -213,6 +217,7 @@
     client.on("connect", () => {
       client.subscribe([cfg.topic + "/state", cfg.topic + "/online"], { qos: 1 });
       refreshConn();
+      if (hasPending()) sendPending();   // bağlantı koptuğu sırada yapılan değişikliği şimdi gönder
     });
     client.on("reconnect", () => setConn("", "Bağlanıyor…"));
     client.on("offline", () => setConn("bad", "İnternet yok"));
@@ -223,7 +228,13 @@
     client.on("message", (topic, payload) => {
       const text = payload.toString();
       if (topic.endsWith("/online")) { online = text === "1"; refreshConn(); return; }
-      try { state = JSON.parse(text); lastMsg = Date.now(); render(); } catch (e) {}
+      try { state = JSON.parse(text); } catch (e) { return; }
+      lastMsg = Date.now();
+      // Termostat yeni değeri onayladı mı?
+      if (pending.target != null && Math.abs(state.target - pending.target) < 0.05) pending.target = null;
+      if (pending.mode != null && state.mode === pending.mode) pending.mode = null;
+      if (!hasPending()) { clearTimeout(retryTimer); $("sendInfo").textContent = ""; }
+      render();
     });
   }
 
@@ -236,19 +247,46 @@
     $("modeCard").classList.toggle("disabled", online !== true);
   }
 
-  function send(msg) {
-    if (client && client.connected) client.publish(cfg.topic + "/set", msg, { qos: 1 });
+  function hasPending() { return pending.target != null || pending.mode != null; }
+
+  // Bekleyen ayarları gönderir; 4 sn'de onay gelmezse tekrar dener, 20 sn sonra vazgeçer.
+  function sendPending() {
+    if (!hasPending()) return;
+    if (!firstSendAt) firstSendAt = Date.now();
+    const parts = [];
+    if (pending.target != null) parts.push("target=" + pending.target.toFixed(1));
+    if (pending.mode != null) parts.push("mode=" + MODES[pending.mode]);
+    if (client && client.connected) client.publish(cfg.topic + "/set", parts.join("&"), { qos: 1 });
+    $("sendInfo").textContent = "Gönderiliyor…";
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      if (!hasPending()) return;
+      if (Date.now() - firstSendAt > 20000) {
+        pending.target = pending.mode = null;
+        firstSendAt = 0;
+        $("sendInfo").textContent = "Termostata ulaşılamadı, tekrar dene.";
+        render();
+      } else {
+        sendPending();
+      }
+    }, 4000);
+  }
+
+  function queueSend(delay) {
+    firstSendAt = 0;
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(sendPending, delay);
   }
 
   // ---------- Ekran ----------
   function render() {
     if (!state) return;
-    const t = state.temp, target = pendingTarget ?? state.target;
+    const t = state.temp, target = pending.target ?? state.target;
     $("temp").textContent = t == null ? "--" : t.toFixed(1) + "°";
     $("hum").textContent = state.hum == null ? "--" : Math.round(state.hum);
     $("target").textContent = target.toFixed(1) + "°";
 
-    const mode = MODES[state.mode];
+    const mode = MODES[pending.mode ?? state.mode];
     document.querySelectorAll(".modes button").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
 
     const st = $("state");
@@ -279,14 +317,10 @@
   // ---------- Kontroller ----------
   function changeTarget(d) {
     if (!state) return;
-    const base = pendingTarget ?? state.target;
-    pendingTarget = Math.min(MAX_T, Math.max(5, Math.round((base + d) * 10) / 10));
+    const base = pending.target ?? state.target;
+    pending.target = Math.min(MAX_T, Math.max(5, Math.round((base + d) * 10) / 10));
     render();
-    clearTimeout(sendTimer);
-    sendTimer = setTimeout(() => {
-      send("target=" + pendingTarget.toFixed(1));
-      setTimeout(() => { pendingTarget = null; render(); }, 1500);
-    }, 500);
+    queueSend(500);   // art arda basışları tek komutta topla
     if (navigator.vibrate) navigator.vibrate(8);
   }
   $("plus").onclick = () => changeTarget(0.5);
@@ -294,9 +328,9 @@
 
   document.querySelectorAll(".modes button").forEach(b => b.onclick = () => {
     if (!state) return;
-    state.mode = MODES.indexOf(b.dataset.mode);
+    pending.mode = MODES.indexOf(b.dataset.mode);
     render();
-    send("mode=" + b.dataset.mode);
+    queueSend(0);
   });
 
   // Uygulama arka plandan dönünce hemen yeniden bağlan
