@@ -113,15 +113,11 @@
 
   <!-- Kurulum (ilk açılış) -->
   <section class="card" id="setup">
-    <p>İlk açılış: bağlantı bilgilerini bir kez gir, bu telefonda saklanır.</p>
-    <label for="fHost">Sunucu adresi</label>
-    <input id="fHost" autocapitalize="off" autocorrect="off" spellcheck="false" value="me1af8a1.aka.eu-central-1.emqxsl.com">
+    <p>Hoş geldin! Giriş bilgilerini bir kez gir, bu telefonda saklanır.</p>
     <label for="fUser">Kullanıcı adı</label>
-    <input id="fUser" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <input id="fUser" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username">
     <label for="fPass">Şifre</label>
-    <input id="fPass" type="password">
-    <label for="fTopic">Konu</label>
-    <input id="fTopic" autocapitalize="off" autocorrect="off" spellcheck="false" value="termostat/ev1">
+    <input id="fPass" type="password" autocomplete="current-password">
     <button id="saveBtn">Bağlan</button>
   </section>
 
@@ -172,6 +168,9 @@
   const $ = id => document.getElementById(id);
   const MODES = ["off", "auto", "on"];
   const STORE = "termostat.cfg";
+  // Sabit bağlantı ayarları (giriş ekranında gösterilmez)
+  const HOST  = "me1af8a1.aka.eu-central-1.emqxsl.com";
+  const TOPIC = "termostat/ev1";
   const ARC = 207.3;                 // kadranın 270° uzunluğu
   const MIN_T = 10, MAX_T = 30;      // kadran aralığı
   const WSS_PORT = 8084;             // EMQX Serverless WebSocket (TLS) portu
@@ -187,12 +186,11 @@
   function showSetup() {
     $("setup").style.display = "block";
     $("mainUi").style.display = "none";
-    if (cfg) { $("fHost").value = cfg.host; $("fUser").value = cfg.user; $("fTopic").value = cfg.topic; }
+    if (cfg) $("fUser").value = cfg.user;
   }
   $("saveBtn").onclick = () => {
-    const host = $("fHost").value.trim().replace(/^(wss?|https?|mqtts?):\/\//, "").replace(/[:/].*$/, "");
-    cfg = { host, user: $("fUser").value.trim(), pass: $("fPass").value, topic: $("fTopic").value.trim() || "termostat/ev1" };
-    if (!cfg.host || !cfg.user || !cfg.pass) return alert("Tüm alanları doldur.");
+    cfg = { host: HOST, user: $("fUser").value.trim(), pass: $("fPass").value, topic: TOPIC };
+    if (!cfg.user || !cfg.pass) return alert("Kullanıcı adı ve şifreyi gir.");
     localStorage.setItem(STORE, JSON.stringify(cfg));
     $("setup").style.display = "none";
     $("mainUi").style.display = "block";
